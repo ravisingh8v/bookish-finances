@@ -22,6 +22,7 @@ export type Database = {
           role: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           book_id: string
           id?: string
@@ -57,6 +58,7 @@ export type Database = {
           is_default: boolean
           name: string
         }
+        ComputedFields: never
         Insert: {
           book_id?: string | null
           color?: string
@@ -92,15 +94,16 @@ export type Database = {
           actor_id: string | null
           created_at: string
           debt_id: string
-          details: Json
+          details: NonNullable<Json>
           event_type: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           actor_id?: string | null
           created_at?: string
           debt_id: string
-          details?: Json
+          details?: NonNullable<Json>
           event_type: string
           id?: string
         }
@@ -108,7 +111,7 @@ export type Database = {
           actor_id?: string | null
           created_at?: string
           debt_id?: string
-          details?: Json
+          details?: NonNullable<Json>
           event_type?: string
           id?: string
         }
@@ -134,6 +137,7 @@ export type Database = {
           remaining_amount: number
           status: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           debt_id: string
@@ -182,6 +186,7 @@ export type Database = {
           total_interest: number
           total_repayable_amount: number
         }
+        ComputedFields: never
         Insert: {
           debt_id: string
           emi_amount: number
@@ -235,6 +240,7 @@ export type Database = {
           payment_method: string
           reference_number: string | null
         }
+        ComputedFields: never
         Insert: {
           added_by: string
           amount: number
@@ -297,7 +303,9 @@ export type Database = {
           status: string
           total_amount: number
           updated_at: string
+          is_debt_participant: boolean | null
         }
+        ComputedFields: "is_debt_participant"
         Insert: {
           counterparty_alias?: string | null
           counterparty_email?: string | null
@@ -351,6 +359,7 @@ export type Database = {
           notes: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           created_at?: string
@@ -386,6 +395,7 @@ export type Database = {
           role: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           due_id: string
@@ -425,6 +435,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           due_date?: string | null
@@ -466,6 +477,7 @@ export type Database = {
           sort_order: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           archived?: boolean
           color?: string
@@ -516,6 +528,7 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           book_id: string
@@ -584,7 +597,7 @@ export type Database = {
           id: string
           item_type: string
           last_processed_date: string | null
-          metadata: Json
+          metadata: NonNullable<Json>
           name: string
           notes: string | null
           schedule_day: number | null
@@ -593,6 +606,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           account?: string | null
           active?: boolean
@@ -605,7 +619,7 @@ export type Database = {
           id?: string
           item_type: string
           last_processed_date?: string | null
-          metadata?: Json
+          metadata?: NonNullable<Json>
           name: string
           notes?: string | null
           schedule_day?: number | null
@@ -626,7 +640,7 @@ export type Database = {
           id?: string
           item_type?: string
           last_processed_date?: string | null
-          metadata?: Json
+          metadata?: NonNullable<Json>
           name?: string
           notes?: string | null
           schedule_day?: number | null
@@ -662,6 +676,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -688,6 +703,7 @@ export type Database = {
           item_id: string
           month_start: string
         }
+        ComputedFields: never
         Insert: {
           completed_at?: string
           item_id: string
@@ -719,6 +735,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number | null
           created_at?: string
@@ -753,6 +770,7 @@ export type Database = {
           total_amount: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           created_by: string
@@ -789,6 +807,7 @@ export type Database = {
           updated_at: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -831,6 +850,7 @@ export type Database = {
           split_participant_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           amount: number
           created_at?: string
@@ -875,6 +895,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           book_id: string
           created_at?: string
@@ -912,9 +933,14 @@ export type Database = {
       }
       create_debt: { Args: { _payload: Json }; Returns: string }
       delete_debt: { Args: { _debt_id: string }; Returns: undefined }
-      get_my_debts: { Args: never; Returns: Json }
+      get_my_debts: { Args: Record<PropertyKey, never>; Returns: Json }
       is_debt_participant: {
-        Args: { _target: Database["public"]["Tables"]["debts"]["Row"] }
+        Args: {
+          _target: Omit<
+            Database["public"]["Tables"]["debts"]["Row"],
+            Database["public"]["Tables"]["debts"]["ComputedFields"]
+          >
+        }
         Returns: boolean
       }
       record_debt_payment: {
