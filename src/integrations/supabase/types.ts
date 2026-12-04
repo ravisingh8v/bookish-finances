@@ -758,6 +758,91 @@ export type Database = {
         }
         Relationships: []
       }
+      recurring_expense_checklist_month_entries: {
+        Row: {
+          amount: number | null
+          completed_at: string | null
+          created_at: string
+          deleted_at: string | null
+          id: string
+          month_start: string
+          notes: string | null
+          series_id: string | null
+          sort_order: number
+          title: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount?: number | null
+          completed_at?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          id?: string
+          month_start: string
+          notes?: string | null
+          series_id?: string | null
+          sort_order?: number
+          title: string
+          user_id: string
+        }
+        Update: {
+          amount?: number | null
+          completed_at?: string | null
+          created_at?: string
+          deleted_at?: string | null
+          id?: string
+          month_start?: string
+          notes?: string | null
+          series_id?: string | null
+          sort_order?: number
+          title?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recurring_expense_checklist_month_entries_series_id_fkey"
+            columns: ["series_id"]
+            isOneToOne: false
+            referencedRelation: "recurring_expense_checklist_series"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      recurring_expense_checklist_series: {
+        Row: {
+          amount: number | null
+          created_at: string
+          id: string
+          notes: string | null
+          sort_order: number
+          start_month: string
+          title: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          amount?: number | null
+          created_at?: string
+          id?: string
+          notes?: string | null
+          sort_order?: number
+          start_month: string
+          title: string
+          user_id: string
+        }
+        Update: {
+          amount?: number | null
+          created_at?: string
+          id?: string
+          notes?: string | null
+          sort_order?: number
+          start_month?: string
+          title?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       split_bills: {
         Row: {
           created_at: string

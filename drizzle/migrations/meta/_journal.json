@@ -36,6 +36,20 @@
       "when": 1794718087013,
       "tag": "0004_fix_custom_installment_anchor",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796376012723,
+      "tag": "0005_checklist_month_snapshots",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796376043143,
+      "tag": "0006_optimize_checklist_month_rls",
+      "breakpoints": true
     }
   ]
 }
