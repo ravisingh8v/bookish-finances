@@ -25,11 +25,11 @@ export function checklistMonthScope(userId: string, monthStart: string) {
   return { userId, monthStart };
 }
 
-export function getMissingChecklistSeriesForMonth(
-  series: Pick<ChecklistSeries, "id" | "start_month">[],
+export function getMissingChecklistSeriesForMonth<T extends Pick<ChecklistSeries, "id" | "start_month">>(
+  series: T[],
   existingEntries: Pick<ChecklistMonthEntry, "series_id">[],
   monthStart: string,
-) {
+): T[] {
   const existingSeriesIds = new Set(
     existingEntries.flatMap((entry) => entry.series_id ? [entry.series_id] : []),
   );

@@ -7,6 +7,8 @@ import type {
 import { useAuth } from "@/hooks/useAuth";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import {
+  checklistMonthEntry,
+  checklistMonthScope,
   checklistSeriesSnapshot,
   getMissingChecklistSeriesForMonth,
   type ChecklistMonthEntry,
@@ -169,14 +171,14 @@ export function useRecurringExpenseChecklist(monthStart: string) {
         return;
       }
 
-      const row: TablesInsert<"recurring_expense_checklist_month_entries"> = {
+      const row = checklistMonthEntry({
         title: input.title.trim(),
         amount: input.amount,
         notes: input.notes,
-        user_id: user.id,
-        month_start: monthStart,
-        sort_order: sortOrder,
-      };
+        userId: user.id,
+        monthStart,
+        sortOrder,
+      });
       const { error } = await supabase.from("recurring_expense_checklist_month_entries").insert(row);
       if (error) throw error;
     },
@@ -205,12 +207,13 @@ export function useRecurringExpenseChecklist(monthStart: string) {
     mutationFn: async ({ itemId, completed }: { itemId: string; completed: boolean }) => {
       assertOnline(isOnline);
       if (!user) throw new Error("Please sign in to manage your checklist.");
+      const scope = checklistMonthScope(user.id, monthStart);
       const { error } = await supabase
         .from("recurring_expense_checklist_month_entries")
         .update({ completed_at: completed ? new Date().toISOString() : null })
         .eq("id", itemId)
-        .eq("user_id", user.id)
-        .eq("month_start", monthStart);
+        .eq("user_id", scope.userId)
+        .eq("month_start", scope.monthStart);
       if (error) throw error;
     },
     onMutate: async ({ itemId, completed }) => {
@@ -269,14 +272,16 @@ export function useRecurringExpenseChecklist(monthStart: string) {
         return;
       }
 
-      const rows: TablesInsert<"recurring_expense_checklist_month_entries">[] = expenses.map((expense, index) => ({
-        user_id: user.id,
-        title: expense.title,
-        amount: Number(expense.amount) || null,
-        notes: expense.notes,
-        sort_order: startOrder + index,
-        month_start: monthStart,
-      }));
+      const rows: TablesInsert<"recurring_expense_checklist_month_entries">[] = expenses.map((expense, index) =>
+        checklistMonthEntry({
+          userId: user.id,
+          monthStart,
+          title: expense.title,
+          amount: Number(expense.amount) || null,
+          notes: expense.notes,
+          sortOrder: startOrder + index,
+        }),
+      );
       const { error } = await supabase.from("recurring_expense_checklist_month_entries").insert(rows);
       if (error) throw error;
     },
@@ -288,11 +293,12 @@ export function useRecurringExpenseChecklist(monthStart: string) {
     mutationFn: async () => {
       assertOnline(isOnline);
       if (!user) throw new Error("Please sign in to manage your checklist.");
+      const scope = checklistMonthScope(user.id, monthStart);
       const { error } = await supabase
         .from("recurring_expense_checklist_month_entries")
         .update({ completed_at: null })
-        .eq("user_id", user.id)
-        .eq("month_start", monthStart)
+        .eq("user_id", scope.userId)
+        .eq("month_start", scope.monthStart)
         .is("deleted_at", null);
       if (error) throw error;
     },
@@ -304,11 +310,12 @@ export function useRecurringExpenseChecklist(monthStart: string) {
     mutationFn: async () => {
       assertOnline(isOnline);
       if (!user) throw new Error("Please sign in to manage your checklist.");
+      const scope = checklistMonthScope(user.id, monthStart);
       const { error } = await supabase
         .from("recurring_expense_checklist_month_entries")
         .update({ deleted_at: new Date().toISOString() })
-        .eq("user_id", user.id)
-        .eq("month_start", monthStart)
+        .eq("user_id", scope.userId)
+        .eq("month_start", scope.monthStart)
         .is("deleted_at", null);
       if (error) throw error;
     },
@@ -329,5 +336,6 @@ export function useRecurringExpenseChecklist(monthStart: string) {
     clearAll: clearAll.mutateAsync,
     isSaving: saveItem.isPending || importExpenses.isPending,
     isUpdating: setCompleted.isPending || resetMonth.isPending || clearAll.isPending,
+    isClearingAll: clearAll.isPending,
   };
 }

@@ -1,3 +1,3 @@
 # Project architecture rules
 
-- Keep the reusable recurring-expense checklist separate from Money Tracker and Book expenses; checklist completion is monthly state, not a transaction, so resets never affect financial entries.
+- Keep recurring-checklist snapshots and completion separate from Money Tracker and Book expenses; only explicitly opted-in series create future-month snapshots, preserving prior months and keeping resets or clears away from financial entries.
