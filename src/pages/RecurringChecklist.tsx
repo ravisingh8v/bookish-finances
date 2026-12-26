@@ -1,345 +1,309 @@
+import { ChecklistEditor } from "@/components/checklist/ChecklistEditor";
+import { ImportExpensesDialog } from "@/components/checklist/ImportExpensesDialog";
+import { LoadPreviousDialog } from "@/components/checklist/LoadPreviousDialog";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import { useBooks } from "@/hooks/useBooks";
-import { useExpenses } from "@/hooks/useExpenses";
-import { ChecklistItem, ChecklistSourceExpense, useRecurringExpenseChecklist } from "@/hooks/useRecurringExpenseChecklist";
-import { sumChecklistAmounts } from "@/lib/recurringChecklist";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useChecklistHistory, useRecurringExpenseChecklist, type ChecklistItem } from "@/hooks/useRecurringExpenseChecklist";
+import { checklistMonthKey, checklistMonthLabel, shiftChecklistMonth, sumChecklistAmounts } from "@/lib/recurringChecklist";
 import { formatINR } from "@/lib/utils";
-import { ArrowLeft, ArrowRight, CircleDollarSign, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { BookOpen, ChevronLeft, ChevronRight, Download, History, MoreVertical, Pencil, Plus, Repeat, RotateCcw, Trash2, type LucideIcon } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 
-const monthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
-const monthLabel = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+type OpenDialog =
+  | { type: "add" | "load" | "book" | "clear" | "reset" }
+  | { type: "edit" | "remove"; item: ChecklistItem }
+  | null;
 
-function ChecklistEditor({
-  item,
-  open,
-  onOpenChange,
-  onSave,
-  isSaving,
-  monthLabelValue,
-}: {
-  item: ChecklistItem | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSave: (item: { id?: string; title: string; amount: number | null; notes: string | null; repeatFuture?: boolean }) => Promise<unknown>;
-  isSaving: boolean;
-  monthLabelValue: string;
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+// Mutations report their own errors; this keeps click handlers from rethrowing.
+const ignoreReported = () => undefined;
+
+function SetupOption({ Icon, title, detail, disabled, onClick }: {
+  Icon: LucideIcon;
+  title: string;
+  detail: string;
+  disabled?: boolean;
+  onClick: () => void;
 }) {
-  const [title, setTitle] = useState(item?.title ?? "");
-  const [amount, setAmount] = useState(item?.amount == null ? "" : String(item.amount));
-  const [notes, setNotes] = useState(item?.notes ?? "");
-  const [savingMode, setSavingMode] = useState<"month" | "future" | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setTitle(item?.title ?? "");
-    setAmount(item?.amount == null ? "" : String(item.amount));
-    setNotes(item?.notes ?? "");
-  }, [item, open]);
-
-  const start = () => {
-    setTitle(item?.title ?? "");
-    setAmount(item?.amount == null ? "" : String(item.amount));
-    setNotes(item?.notes ?? "");
-  };
-
-  const save = async (repeatFuture = false) => {
-    if (!title.trim()) return;
-    setSavingMode(repeatFuture ? "future" : "month");
-    try {
-      await onSave({
-        id: item?.id,
-        title: title.trim(),
-        amount: amount.trim() ? Number(amount) || 0 : null,
-        notes: notes.trim() || null,
-        repeatFuture,
-      });
-      onOpenChange(false);
-    } catch {
-      // The mutation reports the actionable error.
-    } finally {
-      setSavingMode(null);
-    }
-  };
-
   return (
-    <Dialog open={open} onOpenChange={(next) => { onOpenChange(next); if (next) start(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{item ? `Edit expense · ${monthLabelValue}` : `Add expense · ${monthLabelValue}`}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-4 py-2">
-          <div className="space-y-2">
-            <Label htmlFor="checklist-title">Expense name</Label>
-            <Input id="checklist-title" autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Rent" />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="checklist-amount">Usual amount (optional)</Label>
-            <Input id="checklist-amount" type="number" min="0" step="0.01" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="checklist-notes">Notes (optional)</Label>
-            <Textarea id="checklist-notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Add a reminder or details" />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          {item ? (
-            <Button disabled={!title.trim() || isSaving} onClick={() => void save(false)}>
-              {isSaving && savingMode === "month" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Save changes
-            </Button>
-          ) : (
-            <>
-              <Button variant="outline" disabled={!title.trim() || isSaving} onClick={() => void save(false)}>
-                {isSaving && savingMode === "month" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                This month only
-              </Button>
-              <Button disabled={!title.trim() || isSaving} onClick={() => void save(true)} className="whitespace-normal">
-                {isSaving && savingMode === "future" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Repeat monthly from here
-              </Button>
-            </>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex w-full items-center gap-3 rounded-lg border bg-background p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:enabled:hover:border-primary/50 sm:enabled:hover:bg-accent"
+    >
+      <Icon className="h-5 w-5 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-xs text-muted-foreground">{detail}</span>
+      </span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+    </button>
   );
 }
 
-function ImportExpensesDialog({
-  open,
-  onOpenChange,
-  onImport,
-  isImporting,
-  monthLabelValue,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onImport: (input: { expenses: ChecklistSourceExpense[]; repeatFuture: boolean }) => Promise<unknown>;
-  isImporting: boolean;
-  monthLabelValue: string;
+function ChecklistRow({ item, disabled, onToggle, onEdit, onRemove }: {
+  item: ChecklistItem;
+  disabled: boolean;
+  onToggle: (completed: boolean) => void;
+  onEdit: () => void;
+  onRemove: () => void;
 }) {
-  const { allBooks } = useBooks();
-  const [bookId, setBookId] = useState("");
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [importMode, setImportMode] = useState<"month" | "future" | null>(null);
-  const { expenses, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } = useExpenses(bookId);
-  const selectedExpenses = useMemo(() => expenses.filter((expense) => selectedIds.has(expense.id)), [expenses, selectedIds]);
-
-  const importSelected = async (repeatFuture: boolean) => {
-    setImportMode(repeatFuture ? "future" : "month");
-    try {
-      await onImport({
-        expenses: selectedExpenses.map((expense) => ({
-          id: expense.id,
-          title: expense.title,
-          amount: Number(expense.amount) || 0,
-          notes: expense.notes,
-        })),
-        repeatFuture,
-      });
-      toast.success(
-        `${selectedExpenses.length} ${selectedExpenses.length === 1 ? "expense added" : "expenses added"} ${repeatFuture ? `from ${monthLabelValue} onward` : `to ${monthLabelValue}`}`,
-      );
-      setSelectedIds(new Set());
-      onOpenChange(false);
-    } catch {
-      // The mutation reports the actionable error.
-    } finally {
-      setImportMode(null);
-    }
-  };
-
+  const paid = item.completed_at !== null;
   return (
-    <Dialog open={open} onOpenChange={(next) => { onOpenChange(next); if (!next) { setSelectedIds(new Set()); setBookId(""); } }}>
-      <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Copy expenses from a Book</DialogTitle>
-          <p className="text-sm text-muted-foreground">Copy entries to {monthLabelValue}; the original Book expenses stay unchanged.</p>
-        </DialogHeader>
-        <div className="space-y-3">
-          <Label htmlFor="source-book">Choose a Book</Label>
-          <Select value={bookId} onValueChange={(value) => { setBookId(value); setSelectedIds(new Set()); }}>
-            <SelectTrigger id="source-book"><SelectValue placeholder="Select a Book" /></SelectTrigger>
-            <SelectContent>
-              {allBooks.map((book) => <SelectItem value={book.id} key={book.id}>{book.name}{book.archived ? " · Archived" : ""}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto py-2">
-          {!bookId ? <p className="py-8 text-center text-sm text-muted-foreground">Choose a Book to browse its expenses.</p> : null}
-          {bookId && isLoading ? <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin" /></div> : null}
-          {bookId && !isLoading && expenses.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">No expenses in this Book yet.</p> : null}
-          {expenses.map((expense) => (
-            <label key={expense.id} className="flex cursor-pointer items-center gap-3 border-b py-3 last:border-0">
-              <Checkbox checked={selectedIds.has(expense.id)} onCheckedChange={(checked) => {
-                setSelectedIds((old) => {
-                  const next = new Set(old);
-                  if (checked) next.add(expense.id); else next.delete(expense.id);
-                  return next;
-                });
-              }} />
-              <span className="min-w-0 flex-1">
-                <span className="block break-words [overflow-wrap:anywhere] text-sm font-medium">{expense.title}</span>
-                <span className="block text-xs text-muted-foreground">{new Date(expense.date).toLocaleDateString("en-IN")}</span>
-              </span>
-              <span className="shrink-0 text-sm font-medium">{formatINR(Number(expense.amount) || 0)}</span>
-            </label>
-          ))}
-          {hasNextPage && <Button variant="ghost" className="w-full" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>{isFetchingNextPage ? "Loading…" : "Load more expenses"}</Button>}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button variant="outline" className="whitespace-normal" disabled={selectedIds.size === 0 || isImporting} onClick={() => void importSelected(false)}>
-            {isImporting && importMode === "month" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            This month only ({selectedIds.size})
-          </Button>
-          <Button className="whitespace-normal" disabled={selectedIds.size === 0 || isImporting} onClick={() => void importSelected(true)}>
-            {isImporting && importMode === "future" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Repeat monthly from here ({selectedIds.size})
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <li className="flex items-center gap-1 pr-2">
+      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3 pl-4">
+        <Checkbox className="h-5 w-5" aria-label={`Mark ${item.title} ${paid ? "unpaid" : "paid"}`} checked={paid} disabled={disabled} onCheckedChange={(checked) => onToggle(checked === true)} />
+        <span className={`min-w-0 flex-1 ${paid ? "text-muted-foreground" : ""}`}>
+          <span className="flex items-center gap-1.5 text-sm font-medium">
+            <span className={`[overflow-wrap:anywhere] ${paid ? "line-through" : ""}`}>{item.title}</span>
+            {item.series_id && <Repeat className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-label="Repeats monthly" />}
+          </span>
+          {item.notes && <span className="mt-0.5 block text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.notes}</span>}
+        </span>
+        {item.amount != null && <span className={`shrink-0 text-sm font-semibold tabular-nums ${paid ? "text-muted-foreground" : ""}`}>₹{formatINR(item.amount)}</span>}
+      </label>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0 text-muted-foreground" aria-label={`Options for ${item.title}`} disabled={disabled}><MoreVertical /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={onEdit}><Pencil className="mr-2 h-4 w-4" />Edit</DropdownMenuItem>
+          <DropdownMenuItem className="text-destructive" onSelect={onRemove}><Trash2 className="mr-2 h-4 w-4" />Remove</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
   );
 }
 
 export default function RecurringChecklist() {
-  const [month, setMonth] = useState(() => monthKey(new Date()));
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editing, setEditing] = useState<ChecklistItem | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [clearAllOpen, setClearAllOpen] = useState(false);
-  const { items, completedIds, isLoading, isOnline, saveItem, deleteItem, setCompleted, importExpenses, resetMonth, clearAll, isSaving, isUpdating, isClearingAll } = useRecurringExpenseChecklist(month);
-  const completedCount = items.filter((item) => completedIds.has(item.id)).length;
-  const remainingCount = items.length - completedCount;
-  const progress = items.length ? (completedCount / items.length) * 100 : 0;
-  const monthTotal = sumChecklistAmounts(items);
-  const monthLabelValue = monthLabel(month);
+  const currentMonth = checklistMonthKey(new Date());
+  const [month, setMonth] = useState(currentMonth);
+  const [dialog, setDialog] = useState<OpenDialog>(null);
+  const checklist = useRecurringExpenseChecklist(month);
+  const { items, missingSeries, removedRepeats, isLoading, isError, isOnline } = checklist;
 
-  const shiftMonth = (delta: number) => {
-    const [year, monthNumber] = month.split("-").map(Number);
-    setMonth(monthKey(new Date(year, monthNumber - 1 + delta, 1)));
+  const monthLabel = checklistMonthLabel(month);
+  const isReady = !isLoading && !isError;
+  const isEmpty = isReady && items.length === 0;
+  const history = useChecklistHistory(month, isEmpty);
+  const latest = history.data?.[0];
+  const repeatCount = missingSeries.length + removedRepeats.length;
+
+  const pending = items.filter((item) => item.completed_at === null);
+  const paid = items.filter((item) => item.completed_at !== null);
+  const total = sumChecklistAmounts(items);
+  const paidTotal = sumChecklistAmounts(paid);
+  const close = () => setDialog(null);
+
+  const remove = (targets: ChecklistItem[], message: string) => {
+    const ids = targets.map((item) => item.id);
+    return checklist.removeItems(ids).then(() => {
+      close();
+      toast.success(message, { action: { label: "Undo", onClick: () => checklist.undoRemove(ids) } });
+    }).catch(ignoreReported);
   };
+
+  const loadDetail = [
+    repeatCount > 0 && plural(repeatCount, "monthly repeat"),
+    latest && `${plural(latest.items.length, "one-time expense")} from ${checklistMonthLabel(latest.month)}`,
+  ].filter(Boolean).join(" · ");
+
+  const renderSection = (title: string, list: ChecklistItem[]) => list.length > 0 && (
+    <section className="space-y-2">
+      <h2 className="text-sm font-semibold text-muted-foreground">{title} ({list.length})</h2>
+      <Card>
+        <ul className="divide-y">
+          {list.map((item) => (
+            <ChecklistRow
+              key={item.id}
+              item={item}
+              disabled={!isOnline}
+              onToggle={(completed) => checklist.setCompleted({ item, completed })}
+              onEdit={() => setDialog({ type: "edit", item })}
+              onRemove={() => item.series_id ? setDialog({ type: "remove", item }) : void remove([item], `Removed “${item.title}”`)}
+            />
+          ))}
+        </ul>
+      </Card>
+    </section>
+  );
 
   return (
     <DashboardLayout>
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="font-display text-2xl font-bold">Recurring Checklist</h1>
-            <p className="mt-1 max-w-xl text-sm text-muted-foreground">Track regular payments month by month.</p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <Button variant="outline" className="gap-2" disabled={!isOnline} onClick={() => { setEditing(null); setEditorOpen(true); }}><Plus className="h-4 w-4" /><span className="hidden sm:inline">Add expense</span></Button>
-            <Button variant="secondary" className="gap-2" disabled={!isOnline} onClick={() => setImportOpen(true)}>Copy from Book</Button>
-          </div>
+      <div className="mx-auto max-w-3xl space-y-5">
+        <div>
+          <h1 className="text-2xl font-bold">Recurring Checklist</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Track regular payments month by month.</p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" aria-label="Previous month" onClick={() => shiftMonth(-1)}><ArrowLeft className="h-4 w-4" /></Button>
-            <h2 className="min-w-36 text-center text-lg font-semibold">{monthLabelValue}</h2>
-            <Button variant="ghost" size="icon" aria-label="Next month" onClick={() => shiftMonth(1)}><ArrowRight className="h-4 w-4" /></Button>
-            {month !== monthKey(new Date()) && <Button variant="link" size="sm" onClick={() => setMonth(monthKey(new Date()))}>This month</Button>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="icon" aria-label="Previous month" onClick={() => setMonth(shiftChecklistMonth(month, -1))}><ChevronLeft /></Button>
+            <p className="min-w-36 text-center font-display font-semibold" aria-live="polite">{monthLabel}</p>
+            <Button variant="outline" size="icon" aria-label="Next month" onClick={() => setMonth(shiftChecklistMonth(month, 1))}><ChevronRight /></Button>
+            {month !== currentMonth && <Button variant="link" size="sm" onClick={() => setMonth(currentMonth)}>This month</Button>}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div>
-                <span className="block text-xs text-muted-foreground">Monthly total</span>
-                <span className="font-semibold tabular-nums">{formatINR(monthTotal)}</span>
-              </div>
-              <Badge variant={remainingCount === 0 && items.length > 0 ? "default" : "secondary"}>{completedCount} / {items.length} paid</Badge>
+          {isReady && !isEmpty && (
+            <div className="flex items-center gap-2">
+              <Button disabled={!isOnline} onClick={() => setDialog({ type: "add" })}><Plus />Add</Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="outline" disabled={!isOnline}><Download />Load</Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setDialog({ type: "load" })}><History className="mr-2 h-4 w-4" />From previous months</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setDialog({ type: "book" })}><BookOpen className="mr-2 h-4 w-4" />From a Book</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label="Month options" disabled={!isOnline}><MoreVertical /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled={paid.length === 0} onSelect={() => setDialog({ type: "reset" })}><RotateCcw className="mr-2 h-4 w-4" />Mark all unpaid</DropdownMenuItem>
+                  <DropdownMenuItem className="text-destructive" onSelect={() => setDialog({ type: "clear" })}><Trash2 className="mr-2 h-4 w-4" />Clear month</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {items.length > 0 && <Button variant="ghost" size="sm" disabled={!isOnline || isUpdating} onClick={() => setClearAllOpen(true)}><Trash2 className="mr-1.5 h-4 w-4" />Clear all</Button>}
-              {items.length > 0 && remainingCount === 0 && <Button variant="ghost" size="sm" disabled={isUpdating} onClick={() => setResetOpen(true)}><RotateCcw className="mr-1.5 h-4 w-4" />Reset month</Button>}
-            </div>
-          </div>
+          )}
         </div>
-
-        {items.length > 0 && <Progress value={progress} className="h-1.5" />}
 
         {!isOnline && <p className="text-sm text-destructive">Connect to the internet to manage this checklist.</p>}
-        {isLoading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div> : items.length === 0 ? (
-          <Card><CardContent className="flex flex-col items-center gap-3 py-14 text-center">
-            <CircleDollarSign className="h-10 w-10 text-muted-foreground" />
-            <div><h2 className="font-semibold">Nothing to track for {monthLabelValue}</h2><p className="mt-1 max-w-md text-sm text-muted-foreground">Add an expense or copy one from a Book.</p></div>
-            <Button disabled={!isOnline} onClick={() => { setEditing(null); setEditorOpen(true); }}><Plus className="mr-2 h-4 w-4" />Add first expense</Button>
+
+        {isLoading && <div className="space-y-3" aria-label="Loading checklist"><Skeleton className="h-28" /><Skeleton className="h-48" /></div>}
+
+        {isError && (
+          <Card><CardContent className="space-y-3 p-8 text-center">
+            <p className="text-sm">Couldn't load {monthLabel}.</p>
+            <Button variant="outline" onClick={() => void checklist.refetch()}>Try again</Button>
           </CardContent></Card>
-        ) : (
-          <div className="divide-y">
-            {items.map((item) => {
-              const complete = completedIds.has(item.id);
-              return <div key={item.id} className="flex items-start gap-3 py-4 sm:items-center">
-                <Checkbox aria-label={`Mark ${item.title} ${complete ? "unpaid" : "paid"}`} checked={complete} disabled={!isOnline || isUpdating} onCheckedChange={(checked) => setCompleted({ itemId: item.id, completed: Boolean(checked) })} className="mt-1 sm:mt-0" />
-                <div className="min-w-0 flex-1">
-                  <p className={`break-words [overflow-wrap:anywhere] font-medium ${complete ? "text-muted-foreground line-through" : ""}`}>{item.title}</p>
-                  {item.notes && <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-sm text-muted-foreground">{item.notes}</p>}
+        )}
+
+        {isEmpty && isOnline && (
+          <Card><CardContent className="space-y-4 p-4 sm:p-6">
+            <div>
+              <h2 className="text-lg font-semibold">Set up {monthLabel}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Nothing is added until you choose it. Where do you want to start?</p>
+            </div>
+            <div className="space-y-2">
+              <SetupOption
+                Icon={History}
+                title="Load from previous months"
+                detail={loadDetail || (history.isLoading ? "Checking previous months…" : history.isError ? "Couldn't check previous months" : "No earlier expenses to load")}
+                disabled={!loadDetail && !history.isError}
+                onClick={() => setDialog({ type: "load" })}
+              />
+              <SetupOption Icon={BookOpen} title="Copy from a Book" detail="Pick expenses you have already recorded" onClick={() => setDialog({ type: "book" })} />
+              <SetupOption Icon={Plus} title="Add an expense" detail="Enter it yourself" onClick={() => setDialog({ type: "add" })} />
+            </div>
+          </CardContent></Card>
+        )}
+
+        {isReady && !isEmpty && (
+          <>
+            <Card><CardContent className="space-y-4 p-4 sm:p-5">
+              <dl className="grid grid-cols-3 gap-3">
+                {[["Left to pay", total - paidTotal], ["Paid", paidTotal], ["Total", total]].map(([label, value]) => (
+                  <div key={label} className="min-w-0">
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                    <dd className="font-display text-[clamp(0.875rem,4vw,1.25rem)] font-bold tabular-nums [overflow-wrap:anywhere]">₹{formatINR(value)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="flex items-center gap-3">
+                <Progress value={(paid.length / items.length) * 100} className="h-2 flex-1" aria-label="Expenses paid" />
+                <span className="text-xs text-muted-foreground">{pending.length === 0 ? "All paid" : `${paid.length} of ${items.length} paid`}</span>
+              </div>
+            </CardContent></Card>
+
+            {missingSeries.length > 0 && month >= currentMonth && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
+                <p className="text-sm">{plural(missingSeries.length, "monthly repeat")} not added to {monthLabel} yet.</p>
+                <div className="flex gap-2">
+                  <Button variant="ghost" size="sm" disabled={!isOnline} onClick={() => checklist.skipRepeats(missingSeries).catch(ignoreReported)}>Skip</Button>
+                  <Button size="sm" disabled={!isOnline} onClick={() => setDialog({ type: "load" })}>Review</Button>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {item.amount != null && <span className={`text-sm font-semibold ${complete ? "text-muted-foreground" : ""}`}>{formatINR(Number(item.amount) || 0)}</span>}
-                  <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Edit ${item.title}`} disabled={!isOnline} onClick={() => { setEditing(item); setEditorOpen(true); }}><Pencil className="h-4 w-4" /></Button>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground sm:hover:text-destructive" aria-label={`Delete ${item.title}`} disabled={!isOnline} onClick={() => {
-                    if (window.confirm(`Remove “${item.title}” from ${monthLabelValue}?`)) void deleteItem(item.id);
-                  }}><Trash2 className="h-4 w-4" /></Button>
-                </div>
-              </div>;
-            })}
-          </div>
+              </div>
+            )}
+
+            {renderSection("To pay", pending)}
+            {renderSection("Paid", paid)}
+          </>
         )}
       </div>
 
-      <ChecklistEditor item={editing} open={editorOpen} onOpenChange={setEditorOpen} onSave={saveItem} isSaving={isSaving} monthLabelValue={monthLabelValue} />
-      <ImportExpensesDialog open={importOpen} onOpenChange={setImportOpen} onImport={importExpenses} isImporting={isSaving} monthLabelValue={monthLabelValue} />
-      <AlertDialog open={clearAllOpen} onOpenChange={setClearAllOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Clear all expenses for {monthLabelValue}?</AlertDialogTitle>
-            <AlertDialogDescription>Only this month's checklist is cleared. Previous months, future repeats, and Book expenses stay unchanged.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isClearingAll}>Keep this month's list</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={isClearingAll}
-              onClick={(event) => {
-                event.preventDefault();
-                void clearAll().then(() => {
-                  setClearAllOpen(false);
-                  toast.success(`${monthLabelValue} checklist cleared`);
-                }).catch(() => undefined);
-              }}
-            >
-              {isClearingAll && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Clear this month
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Reset {monthLabelValue}?</AlertDialogTitle>
-            <AlertDialogDescription>All expenses will return to pending for this month. Other months and Book entries stay unchanged.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep paid marks</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { void resetMonth().then(() => { setResetOpen(false); toast.success("Checklist reset for this month"); }).catch(() => undefined); }}>Reset month</AlertDialogAction>
-          </AlertDialogFooter>
+      {(dialog?.type === "add" || dialog?.type === "edit") && (
+        <ChecklistEditor
+          item={dialog.type === "edit" ? dialog.item : null}
+          monthLabel={monthLabel}
+          onClose={close}
+          onSave={(draft, forward) => dialog.type === "edit"
+            ? checklist.updateItem({ item: dialog.item, draft, forward })
+            : checklist.addItems({ drafts: [draft], repeat: forward })}
+        />
+      )}
+      {dialog?.type === "load" && (
+        <LoadPreviousDialog
+          month={month}
+          items={items}
+          missingSeries={missingSeries}
+          removedRepeats={removedRepeats}
+          onClose={close}
+          onLoad={(selection, count) => checklist.loadItems(selection).then(() => toast.success(`${plural(count, "expense")} added to ${monthLabel}`))}
+        />
+      )}
+      {dialog?.type === "book" && (
+        <ImportExpensesDialog
+          monthLabel={monthLabel}
+          items={items}
+          onClose={close}
+          onImport={(drafts, repeat) => checklist.addItems({ drafts, repeat }).then(() => toast.success(`${plural(drafts.length, "expense")} added to ${monthLabel}`))}
+        />
+      )}
+
+      <AlertDialog open={dialog?.type === "remove" || dialog?.type === "clear" || dialog?.type === "reset"} onOpenChange={(open) => !open && close()}>
+        <AlertDialogContent className="w-[calc(100%-1rem)] rounded-lg">
+          {dialog?.type === "remove" && (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Remove “{dialog.item.title}”?</AlertDialogTitle>
+                <AlertDialogDescription>This expense repeats monthly. Remove it from {monthLabel} only, or stop repeating it. Other months you have already set up won't change.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter className="gap-2 sm:gap-0">
+                <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
+                <Button variant="outline" onClick={() => remove([dialog.item], `Removed “${dialog.item.title}” from ${monthLabel}`)}>This month only</Button>
+                <Button variant="destructive" onClick={() => checklist.stopRepeating(dialog.item).then(() => { close(); toast.success(`“${dialog.item.title}” no longer repeats`); }).catch(ignoreReported)}>Stop repeating</Button>
+              </AlertDialogFooter>
+            </>
+          )}
+          {dialog?.type === "clear" && (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Clear {monthLabel}?</AlertDialogTitle>
+                <AlertDialogDescription>Removes {plural(items.length, "expense")} from this month's checklist. Other months, monthly repeats and Book expenses stay unchanged.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <Button variant="destructive" onClick={() => remove(items, `${monthLabel} cleared`)}>Clear month</Button>
+              </AlertDialogFooter>
+            </>
+          )}
+          {dialog?.type === "reset" && (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Mark all unpaid?</AlertDialogTitle>
+                <AlertDialogDescription>All {monthLabel} expenses go back to unpaid. Other months and Book expenses stay unchanged.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <Button onClick={() => checklist.resetMonth().then(() => { close(); toast.success("All expenses marked unpaid"); }).catch(ignoreReported)}>Mark all unpaid</Button>
+              </AlertDialogFooter>
+            </>
+          )}
         </AlertDialogContent>
       </AlertDialog>
     </DashboardLayout>

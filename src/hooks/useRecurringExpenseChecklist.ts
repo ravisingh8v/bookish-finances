@@ -1,341 +1,454 @@
-import { supabase } from "@/integrations/supabase/client";
-import type {
-  Tables,
-  TablesInsert,
-  TablesUpdate,
-} from "@/integrations/supabase/types";
 import { useAuth } from "@/hooks/useAuth";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables, TablesUpdate } from "@/integrations/supabase/types";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import {
   checklistMonthEntry,
-  checklistMonthScope,
   checklistSeriesSnapshot,
-  getMissingChecklistSeriesForMonth,
+  groupOneTimeEntries,
+  nextChecklistSortOrder,
+  shiftChecklistMonth,
+  splitChecklistMonth,
   type ChecklistMonthEntry,
+  type ChecklistSeries,
 } from "@/lib/recurringChecklist";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 import { toast } from "sonner";
+
+const ENTRIES = "recurring_expense_checklist_month_entries";
+const SERIES = "recurring_expense_checklist_series";
+const ROOT_KEY = "recurring-expense-checklist";
+const HISTORY_MONTHS = 12;
+const BOOK_PAGE_SIZE = 30;
 
 export type ChecklistItem = ChecklistMonthEntry;
 export type ChecklistSourceExpense = Pick<
   Tables<"expenses">,
-  "id" | "title" | "amount" | "notes"
+  "id" | "title" | "amount" | "notes" | "date"
 >;
+export type ChecklistDraft = {
+  title: string;
+  amount: number | null;
+  notes: string | null;
+};
+export type ChecklistLoadSelection = {
+  series: ChecklistSeries[];
+  removedRepeats: ChecklistItem[];
+  copies: ChecklistItem[];
+};
 
-type ChecklistData = { items: ChecklistItem[]; completedIds: string[] };
+type MonthData = { series: ChecklistSeries[]; entries: ChecklistItem[] };
 
-function assertOnline(isOnline: boolean) {
-  if (!isOnline) throw new Error("Connect to the internet to update your checklist.");
-}
+const reportError = (error: Error) => toast.error(error.message);
 
 export function useRecurringExpenseChecklist(monthStart: string) {
   const { user } = useAuth();
   const { isOnline } = useOfflineSync();
   const queryClient = useQueryClient();
-  const queryKey = ["recurring-expense-checklist", user?.id, monthStart] as const;
+  const userId = user?.id;
+  const monthQueryKey = [ROOT_KEY, userId, monthStart];
 
-  const checklistQuery = useQuery({
-    queryKey,
-    enabled: !!user && isOnline,
-    queryFn: async () => {
-      if (!user) return { items: [] as ChecklistItem[], completedIds: [] as string[] };
-
-      const [seriesResult, existingResult] = await Promise.all([
+  // Read only: opening a month must never add anything to it.
+  const monthQuery = useQuery({
+    queryKey: monthQueryKey,
+    enabled: !!userId && isOnline,
+    queryFn: async (): Promise<MonthData> => {
+      const [series, entries] = await Promise.all([
         supabase
-          .from("recurring_expense_checklist_series")
+          .from(SERIES)
           .select("*")
-          .eq("user_id", user.id)
+          .eq("user_id", userId!)
           .lte("start_month", monthStart)
-          .order("sort_order"),
+          .order("sort_order")
+          .order("created_at"),
         supabase
-          .from("recurring_expense_checklist_month_entries")
-          .select("series_id")
-          .eq("user_id", user.id)
-          .eq("month_start", monthStart),
+          .from(ENTRIES)
+          .select("*")
+          .eq("user_id", userId!)
+          .eq("month_start", monthStart)
+          .order("sort_order")
+          .order("created_at"),
       ]);
-      if (seriesResult.error) throw seriesResult.error;
-      if (existingResult.error) throw existingResult.error;
-
-      const missingSeries = getMissingChecklistSeriesForMonth(
-        seriesResult.data ?? [],
-        existingResult.data ?? [],
-        monthStart,
-      );
-      if (missingSeries.length > 0) {
-        const { error } = await supabase
-          .from("recurring_expense_checklist_month_entries")
-          .upsert(
-            missingSeries.map((series) => checklistSeriesSnapshot(series, monthStart)),
-            { onConflict: "series_id,month_start", ignoreDuplicates: true },
-          );
-        if (error) throw error;
-      }
-
-      const { data: items, error: itemError } = await supabase
-        .from("recurring_expense_checklist_month_entries")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("month_start", monthStart)
-        .is("deleted_at", null)
-        .order("sort_order")
-        .order("created_at");
-      if (itemError) throw itemError;
-      const monthItems = (items ?? []) as ChecklistItem[];
-      return {
-        items: monthItems,
-        completedIds: monthItems
-          .filter((item) => item.completed_at !== null)
-          .map((item) => item.id),
-      };
+      if (series.error) throw series.error;
+      if (entries.error) throw entries.error;
+      return { series: series.data, entries: entries.data };
     },
   });
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
+    const refresh = () =>
+      queryClient.invalidateQueries({ queryKey: [ROOT_KEY, userId] });
+    const filter = `user_id=eq.${userId}`;
     const channel = supabase
-      .channel(`recurring-checklist-${user.id}-${Math.random().toString(36).slice(2)}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "recurring_expense_checklist_month_entries", filter: `user_id=eq.${user.id}` },
-        () => queryClient.invalidateQueries({ queryKey: ["recurring-expense-checklist", user.id] }),
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "recurring_expense_checklist_series", filter: `user_id=eq.${user.id}` },
-        () => queryClient.invalidateQueries({ queryKey: ["recurring-expense-checklist", user.id] }),
-      )
+      .channel(`recurring-checklist-${userId}-${Math.random().toString(36).slice(2)}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: ENTRIES, filter }, refresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: SERIES, filter }, refresh)
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [queryClient, user]);
+  }, [queryClient, userId]);
 
   const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["recurring-expense-checklist", user?.id] });
+    queryClient.invalidateQueries({ queryKey: [ROOT_KEY, userId] });
 
-  const saveItem = useMutation({
-    mutationFn: async (input: {
-      id?: string;
-      title: string;
-      amount: number | null;
-      notes: string | null;
-      repeatFuture?: boolean;
-    }) => {
-      assertOnline(isOnline);
-      if (!user) throw new Error("Please sign in to manage your checklist.");
-      const values: TablesUpdate<"recurring_expense_checklist_month_entries"> = {
-        title: input.title.trim(),
-        amount: input.amount,
-        notes: input.notes,
-      };
-      if (input.id) {
-        const { error } = await supabase
-          .from("recurring_expense_checklist_month_entries")
-          .update(values)
-          .eq("id", input.id)
-          .eq("user_id", user.id)
-          .eq("month_start", monthStart)
-          .is("deleted_at", null);
-        if (error) throw error;
-        return;
-      }
+  const requireUser = () => {
+    if (!isOnline) throw new Error("Connect to the internet to update your checklist.");
+    if (!userId) throw new Error("Please sign in to manage your checklist.");
+    return userId;
+  };
 
-      const sortOrder = checklistQuery.data?.items.length ?? 0;
-      if (input.repeatFuture) {
-        const { data: series, error: seriesError } = await supabase
-          .from("recurring_expense_checklist_series")
-          .insert({
-            user_id: user.id,
-            title: input.title.trim(),
-            amount: input.amount,
-            notes: input.notes,
-            sort_order: sortOrder,
-            start_month: monthStart,
-          })
-          .select("*")
-          .single();
-        if (seriesError || !series) throw seriesError ?? new Error("Could not create the monthly repeat.");
+  const nextSortOrder = () => nextChecklistSortOrder(monthQuery.data?.entries ?? []);
 
-        const { error: entryError } = await supabase
-          .from("recurring_expense_checklist_month_entries")
-          .insert(checklistSeriesSnapshot(series, monthStart));
-        if (entryError) {
-          await supabase
-            .from("recurring_expense_checklist_series")
-            .delete()
-            .eq("id", series.id)
-            .eq("user_id", user.id);
-          throw entryError;
-        }
-        return;
-      }
+  /** Create opted-in repeats plus this month's snapshots, or neither. */
+  const createRepeats = async (uid: string, drafts: ChecklistDraft[]) => {
+    const firstOrder = nextSortOrder();
+    const { data: series, error } = await supabase
+      .from(SERIES)
+      .insert(
+        drafts.map((draft, index) => ({
+          ...draft,
+          user_id: uid,
+          sort_order: firstOrder + index,
+          start_month: monthStart,
+        })),
+      )
+      .select("*");
+    if (error) throw error;
 
-      const row = checklistMonthEntry({
-        title: input.title.trim(),
-        amount: input.amount,
-        notes: input.notes,
-        userId: user.id,
-        monthStart,
-        sortOrder,
-      });
-      const { error } = await supabase.from("recurring_expense_checklist_month_entries").insert(row);
-      if (error) throw error;
+    const { error: entryError } = await supabase
+      .from(ENTRIES)
+      .insert(series.map((item) => checklistSeriesSnapshot(item, monthStart)));
+    if (entryError) {
+      await supabase
+        .from(SERIES)
+        .delete()
+        .eq("user_id", uid)
+        .in("id", series.map((item) => item.id));
+      throw entryError;
+    }
+  };
+
+  const createOneTime = async (
+    uid: string,
+    drafts: ChecklistDraft[],
+    firstOrder = nextSortOrder(),
+  ) => {
+    const { error } = await supabase.from(ENTRIES).insert(
+      drafts.map((draft, index) =>
+        checklistMonthEntry({
+          ...draft,
+          userId: uid,
+          monthStart,
+          sortOrder: firstOrder + index,
+        }),
+      ),
+    );
+    if (error) throw error;
+  };
+
+  const addItems = useMutation({
+    mutationFn: async ({ drafts, repeat }: { drafts: ChecklistDraft[]; repeat: boolean }) => {
+      const uid = requireUser();
+      if (drafts.length === 0) return;
+      await (repeat ? createRepeats(uid, drafts) : createOneTime(uid, drafts));
     },
-    onSuccess: invalidate,
-    onError: (error: Error) => toast.error(error.message),
+    onSettled: invalidate,
+    onError: reportError,
   });
 
-  const deleteItem = useMutation({
-    mutationFn: async (itemId: string) => {
-      assertOnline(isOnline);
-      if (!user) throw new Error("Please sign in to manage your checklist.");
+  const updateItem = useMutation({
+    /** `forward` starts a repeat, or updates the existing one for later months. */
+    mutationFn: async ({ item, draft, forward }: {
+      item: ChecklistItem;
+      draft: ChecklistDraft;
+      forward: boolean;
+    }) => {
+      const uid = requireUser();
+      const values: TablesUpdate<typeof ENTRIES> = { ...draft };
+      let createdSeriesId: string | null = null;
+
+      if (forward && item.series_id) {
+        const { error } = await supabase
+          .from(SERIES)
+          .update(draft)
+          .eq("id", item.series_id)
+          .eq("user_id", uid);
+        if (error) throw error;
+      } else if (forward) {
+        const { data, error } = await supabase
+          .from(SERIES)
+          .insert({
+            ...draft,
+            user_id: uid,
+            sort_order: item.sort_order,
+            start_month: item.month_start,
+          })
+          .select("id")
+          .single();
+        if (error) throw error;
+        createdSeriesId = data.id;
+        values.series_id = data.id;
+      }
+
       const { error } = await supabase
-        .from("recurring_expense_checklist_month_entries")
-        .update({ deleted_at: new Date().toISOString() })
-        .eq("id", itemId)
-        .eq("user_id", user.id)
-        .eq("month_start", monthStart)
-        .is("deleted_at", null);
+        .from(ENTRIES)
+        .update(values)
+        .eq("id", item.id)
+        .eq("user_id", uid);
+      if (error) {
+        if (createdSeriesId) {
+          await supabase.from(SERIES).delete().eq("id", createdSeriesId).eq("user_id", uid);
+        }
+        throw error;
+      }
+    },
+    onSettled: invalidate,
+    onError: reportError,
+  });
+
+  const loadItems = useMutation({
+    mutationFn: async ({ series, removedRepeats, copies }: ChecklistLoadSelection) => {
+      const uid = requireUser();
+      if (series.length > 0) {
+        const { error } = await supabase.from(ENTRIES).upsert(
+          series.map((item) => checklistSeriesSnapshot(item, monthStart)),
+          { onConflict: "series_id,month_start", ignoreDuplicates: true },
+        );
+        if (error) throw error;
+      }
+      if (removedRepeats.length > 0) {
+        const { error } = await supabase
+          .from(ENTRIES)
+          .update({ deleted_at: null, completed_at: null })
+          .eq("user_id", uid)
+          .in("id", removedRepeats.map((entry) => entry.id))
+          .not("deleted_at", "is", null);
+        if (error) throw error;
+      }
+      // Last, because it is the only step that is not safe to run twice.
+      if (copies.length > 0) {
+        await createOneTime(
+          uid,
+          copies.map(({ title, amount, notes }) => ({ title, amount, notes })),
+          Math.max(nextSortOrder(), nextChecklistSortOrder(series)),
+        );
+      }
+    },
+    onSettled: invalidate,
+    onError: reportError,
+  });
+
+  /** Remember "not this month" so the repeat is not offered again here. */
+  const skipRepeats = useMutation({
+    mutationFn: async (series: ChecklistSeries[]) => {
+      requireUser();
+      const { error } = await supabase.from(ENTRIES).upsert(
+        series.map((item) => ({
+          ...checklistSeriesSnapshot(item, monthStart),
+          deleted_at: new Date().toISOString(),
+        })),
+        { onConflict: "series_id,month_start", ignoreDuplicates: true },
+      );
       if (error) throw error;
     },
-    onSuccess: invalidate,
-    onError: (error: Error) => toast.error(error.message),
+    onSettled: invalidate,
+    onError: reportError,
   });
 
   const setCompleted = useMutation({
-    mutationFn: async ({ itemId, completed }: { itemId: string; completed: boolean }) => {
-      assertOnline(isOnline);
-      if (!user) throw new Error("Please sign in to manage your checklist.");
-      const scope = checklistMonthScope(user.id, monthStart);
+    // Same scope: saves run in tap order while the list updates immediately.
+    scope: { id: "checklist-completion" },
+    mutationKey: [ROOT_KEY, "complete"],
+    mutationFn: async ({ item, completed }: { item: ChecklistItem; completed: boolean }) => {
+      const uid = requireUser();
       const { error } = await supabase
-        .from("recurring_expense_checklist_month_entries")
+        .from(ENTRIES)
         .update({ completed_at: completed ? new Date().toISOString() : null })
-        .eq("id", itemId)
-        .eq("user_id", scope.userId)
-        .eq("month_start", scope.monthStart);
+        .eq("id", item.id)
+        .eq("user_id", uid);
       if (error) throw error;
     },
-    onMutate: async ({ itemId, completed }) => {
-      await queryClient.cancelQueries({ queryKey });
-      const previous = queryClient.getQueryData(queryKey);
-      queryClient.setQueryData<ChecklistData>(queryKey, (old) => {
-        const completedIds = new Set(old?.completedIds ?? []);
-        if (completed) completedIds.add(itemId);
-        else completedIds.delete(itemId);
-        return { items: old?.items ?? [], completedIds: [...completedIds] };
-      });
-      return { previous };
+    onMutate: async ({ item, completed }) => {
+      const key = [ROOT_KEY, userId, item.month_start];
+      await queryClient.cancelQueries({ queryKey: key });
+      const setCompletedAt = (completedAt: string | null) =>
+        queryClient.setQueryData<MonthData>(key, (old) =>
+          old && {
+            ...old,
+            entries: old.entries.map((entry) =>
+              entry.id === item.id ? { ...entry, completed_at: completedAt } : entry,
+            ),
+          },
+        );
+      setCompletedAt(completed ? new Date().toISOString() : null);
+      return { rollback: () => setCompletedAt(item.completed_at) };
     },
     onError: (error: Error, _input, context) => {
-      if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
-      toast.error(error.message);
+      context?.rollback();
+      reportError(error);
     },
-    onSettled: invalidate,
+    onSettled: (_data, _error, { item }) => {
+      // Refetch once after the last of several quick taps.
+      if (queryClient.isMutating({ mutationKey: [ROOT_KEY, "complete"] }) === 1) {
+        return queryClient.invalidateQueries({
+          queryKey: [ROOT_KEY, userId, item.month_start],
+        });
+      }
+    },
   });
 
-  const importExpenses = useMutation({
-    mutationFn: async ({ expenses, repeatFuture }: { expenses: ChecklistSourceExpense[]; repeatFuture: boolean }) => {
-      assertOnline(isOnline);
-      if (!user) throw new Error("Please sign in to manage your checklist.");
-      if (expenses.length === 0) return;
-      const startOrder = checklistQuery.data?.items.length ?? 0;
-
-      if (repeatFuture) {
-        const seriesRows: TablesInsert<"recurring_expense_checklist_series">[] = expenses.map((expense, index) => ({
-          user_id: user.id,
-          title: expense.title,
-          amount: Number(expense.amount) || null,
-          notes: expense.notes,
-          sort_order: startOrder + index,
-          start_month: monthStart,
-        }));
-        const { data: createdSeries, error: seriesError } = await supabase
-          .from("recurring_expense_checklist_series")
-          .insert(seriesRows)
-          .select("*");
-        if (seriesError) throw seriesError;
-        const series = createdSeries ?? [];
-        if (series.length !== expenses.length) throw new Error("Some monthly repeats could not be created.");
-
-        const { error: entryError } = await supabase
-          .from("recurring_expense_checklist_month_entries")
-          .insert(series.map((item) => checklistSeriesSnapshot(item, monthStart)));
-        if (entryError) {
-          await supabase
-            .from("recurring_expense_checklist_series")
-            .delete()
-            .eq("user_id", user.id)
-            .in("id", series.map((item) => item.id));
-          throw entryError;
-        }
-        return;
-      }
-
-      const rows: TablesInsert<"recurring_expense_checklist_month_entries">[] = expenses.map((expense, index) =>
-        checklistMonthEntry({
-          userId: user.id,
-          monthStart,
-          title: expense.title,
-          amount: Number(expense.amount) || null,
-          notes: expense.notes,
-          sortOrder: startOrder + index,
-        }),
-      );
-      const { error } = await supabase.from("recurring_expense_checklist_month_entries").insert(rows);
+  const removeItems = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const uid = requireUser();
+      const { error } = await supabase
+        .from(ENTRIES)
+        .update({ deleted_at: new Date().toISOString() })
+        .eq("user_id", uid)
+        .in("id", ids);
       if (error) throw error;
     },
-    onSuccess: invalidate,
-    onError: (error: Error) => toast.error(error.message),
+    onSettled: invalidate,
+    onError: reportError,
+  });
+
+  const undoRemove = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const uid = requireUser();
+      const { error } = await supabase
+        .from(ENTRIES)
+        .update({ deleted_at: null })
+        .eq("user_id", uid)
+        .in("id", ids);
+      if (error) throw error;
+    },
+    onSettled: invalidate,
+    onError: reportError,
+  });
+
+  /**
+   * Remove this month's entry and end the repeat. Months already set up keep
+   * their entries: the database only unlinks them from the deleted repeat.
+   */
+  const stopRepeating = useMutation({
+    mutationFn: async (item: ChecklistItem) => {
+      const uid = requireUser();
+      const { error } = await supabase
+        .from(ENTRIES)
+        .update({ deleted_at: new Date().toISOString() })
+        .eq("id", item.id)
+        .eq("user_id", uid);
+      if (error) throw error;
+      const { error: seriesError } = await supabase
+        .from(SERIES)
+        .delete()
+        .eq("id", item.series_id!)
+        .eq("user_id", uid);
+      if (seriesError) throw seriesError;
+    },
+    onSettled: invalidate,
+    onError: reportError,
   });
 
   const resetMonth = useMutation({
     mutationFn: async () => {
-      assertOnline(isOnline);
-      if (!user) throw new Error("Please sign in to manage your checklist.");
-      const scope = checklistMonthScope(user.id, monthStart);
+      const uid = requireUser();
       const { error } = await supabase
-        .from("recurring_expense_checklist_month_entries")
+        .from(ENTRIES)
         .update({ completed_at: null })
-        .eq("user_id", scope.userId)
-        .eq("month_start", scope.monthStart)
+        .eq("user_id", uid)
+        .eq("month_start", monthStart)
         .is("deleted_at", null);
       if (error) throw error;
     },
-    onSuccess: invalidate,
-    onError: (error: Error) => toast.error(error.message),
+    onSettled: invalidate,
+    onError: reportError,
   });
 
-  const clearAll = useMutation({
-    mutationFn: async () => {
-      assertOnline(isOnline);
-      if (!user) throw new Error("Please sign in to manage your checklist.");
-      const scope = checklistMonthScope(user.id, monthStart);
-      const { error } = await supabase
-        .from("recurring_expense_checklist_month_entries")
-        .update({ deleted_at: new Date().toISOString() })
-        .eq("user_id", scope.userId)
-        .eq("month_start", scope.monthStart)
-        .is("deleted_at", null);
-      if (error) throw error;
-    },
-    onSuccess: invalidate,
-    onError: (error: Error) => toast.error(error.message),
-  });
+  const month = useMemo(
+    () =>
+      splitChecklistMonth(
+        monthQuery.data?.series ?? [],
+        monthQuery.data?.entries ?? [],
+        monthStart,
+      ),
+    [monthQuery.data, monthStart],
+  );
 
   return {
-    items: checklistQuery.data?.items ?? [],
-    completedIds: new Set(checklistQuery.data?.completedIds ?? []),
-    isLoading: checklistQuery.isLoading,
+    ...month,
+    isLoading: monthQuery.isLoading,
+    isError: monthQuery.isError,
+    refetch: monthQuery.refetch,
     isOnline,
-    saveItem: saveItem.mutateAsync,
-    deleteItem: deleteItem.mutateAsync,
+    addItems: addItems.mutateAsync,
+    updateItem: updateItem.mutateAsync,
+    loadItems: loadItems.mutateAsync,
+    skipRepeats: skipRepeats.mutateAsync,
     setCompleted: setCompleted.mutate,
-    importExpenses: importExpenses.mutateAsync,
+    removeItems: removeItems.mutateAsync,
+    undoRemove: undoRemove.mutate,
+    stopRepeating: stopRepeating.mutateAsync,
     resetMonth: resetMonth.mutateAsync,
-    clearAll: clearAll.mutateAsync,
-    isSaving: saveItem.isPending || importExpenses.isPending,
-    isUpdating: setCompleted.isPending || resetMonth.isPending || clearAll.isPending,
-    isClearingAll: clearAll.isPending,
   };
+}
+
+/** One-time entries from the previous year of checklists, grouped by month. */
+export function useChecklistHistory(monthStart: string, enabled: boolean) {
+  const { user } = useAuth();
+  const { isOnline } = useOfflineSync();
+  return useQuery({
+    queryKey: [ROOT_KEY, user?.id, "history", monthStart],
+    enabled: enabled && !!user && isOnline,
+    queryFn: async () =>
+      groupOneTimeEntries(
+        await fetchAllRows((afterId, limit) =>
+          supabase
+            .from(ENTRIES)
+            .select("*", { count: "exact" })
+            .eq("user_id", user!.id)
+            .lt("month_start", monthStart)
+            .gte("month_start", shiftChecklistMonth(monthStart, -HISTORY_MONTHS))
+            .is("series_id", null)
+            .is("deleted_at", null)
+            .gt("id", afterId)
+            .order("id")
+            .limit(limit),
+        ),
+      ),
+  });
+}
+
+/** Payments in a Book, newest first. Income is left out of a payment checklist. */
+export function useBookPayments(bookId: string, search: string) {
+  const { isOnline } = useOfflineSync();
+  return useInfiniteQuery({
+    queryKey: ["checklist-book-payments", bookId, search],
+    enabled: !!bookId && isOnline,
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }): Promise<ChecklistSourceExpense[]> => {
+      let query = supabase
+        .from("expenses")
+        .select("id, title, amount, notes, date")
+        .eq("book_id", bookId)
+        .neq("expense_type", "credit");
+      if (search) query = query.ilike("title", `%${search.replace(/[\\%_]/g, "\\$&")}%`);
+      const { data, error } = await query
+        .order("date", { ascending: false })
+        .order("id")
+        .range(pageParam, pageParam + BOOK_PAGE_SIZE - 1);
+      if (error) throw error;
+      return data;
+    },
+    getNextPageParam: (lastPage, pages) =>
+      lastPage.length === BOOK_PAGE_SIZE ? pages.length * BOOK_PAGE_SIZE : undefined,
+  });
 }
