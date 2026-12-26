@@ -10,6 +10,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useBooks } from "@/hooks/useBooks";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useState } from "react";
@@ -50,20 +51,25 @@ export default function Analytics() {
   const { data } = useQuery({
     queryKey: ["analytics", selectedBook, selectedMember],
     queryFn: async () => {
-      let query = supabase
-        .from("expenses")
-        .select(
-          "*, categories(name, color), expense_books!inner(id,name,include_in_reports,book_members!inner(user_id,role))",
-        )
-        .eq("expense_books.book_members.user_id", user.id)
-        .eq("expense_books.include_in_reports", true)
-        .eq("paid_by", user.id);
-      if (selectedBook !== "all") query = query.eq("book_id", selectedBook);
-      if (selectedMember !== "all")
-        query = query.eq("created_by", selectedMember);
-
-      const { data: expenses } = await query;
-      if (!expenses) return { byCategory: [], byMonth: [], memberTotals: [] };
+      const expenses = await fetchAllRows((afterId, limit) => {
+        let query = supabase
+          .from("expenses")
+          .select(
+            "*, categories(name, color), expense_books!inner(id,name,include_in_reports,book_members!inner(user_id,role))",
+            { count: "exact" },
+          )
+          .eq("expense_books.book_members.user_id", user.id)
+          .eq("expense_books.include_in_reports", true)
+          .eq("paid_by", user.id);
+        if (selectedBook !== "all") query = query.eq("book_id", selectedBook);
+        if (selectedMember !== "all")
+          query = query.eq("created_by", selectedMember);
+        return query.gt("id", afterId).order("id").limit(limit);
+      });
+      // Months are charted in the order they are first seen.
+      expenses.sort(
+        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+      );
 
       const catMap: Record<
         string,

@@ -23,6 +23,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Book, useBooks } from "@/hooks/useBooks";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import { formatCompactINR, formatINR } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -165,15 +166,20 @@ export default function Dashboard() {
   const statsQuery = useQuery({
     queryKey: ["dashboard-stats", user?.id, dashboardBookIdsKey],
     queryFn: async () => {
-      const { data: expenses, error } = await supabase
-        .from("expenses")
-        .select(
-          "amount, expense_type, expense_books!inner(id,name,include_in_reports,book_members!inner(user_id,role))",
-        )
-        .eq("expense_books.book_members.user_id", user.id)
-        .eq("expense_books.include_in_reports", true)
-        .eq("paid_by", user.id);
-      if (error) throw error;
+      const expenses = await fetchAllRows((afterId, limit) =>
+        supabase
+          .from("expenses")
+          .select(
+            "id, amount, expense_type, expense_books!inner(id,name,include_in_reports,book_members!inner(user_id,role))",
+            { count: "exact" },
+          )
+          .eq("expense_books.book_members.user_id", user.id)
+          .eq("expense_books.include_in_reports", true)
+          .eq("paid_by", user.id)
+          .gt("id", afterId)
+          .order("id")
+          .limit(limit),
+      );
       const totalExpense =
         expenses
           ?.filter((e) => e.expense_type === "debit")

@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/fetchAllRows";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -236,6 +237,17 @@ export function useBooks() {
       const source = (booksQuery.data ?? []).find((b) => b.id === bookId);
       if (!source) throw new Error("Book not found");
 
+      // Read everything first so a failed read never leaves a partial copy.
+      const sourceExpenses = await fetchAllRows((afterId, limit) =>
+        supabase
+          .from("expenses")
+          .select("*", { count: "exact" })
+          .eq("book_id", bookId)
+          .gt("id", afterId)
+          .order("id")
+          .limit(limit),
+      );
+
       const { data: newBook, error: createError } = await supabase
         .from("expense_books")
         .insert({
@@ -273,11 +285,7 @@ export function useBooks() {
         }
       }
 
-      const { data: sourceExpenses } = await supabase
-        .from("expenses")
-        .select("*")
-        .eq("book_id", bookId);
-      if (sourceExpenses && sourceExpenses.length > 0) {
+      if (sourceExpenses.length > 0) {
         const expensesToInsert = sourceExpenses.map((expense) => ({
           book_id: newBook.id,
           title: expense.title,

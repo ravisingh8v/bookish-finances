@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { type TablesUpdate } from "@/integrations/supabase/types";
+import { getBookSummaries } from "@/lib/bookTotals";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
@@ -204,21 +205,7 @@ export function useExpenses(bookId: string) {
   // Accurate book totals across ALL expenses (not just the loaded page).
   const totalsQuery = useQuery({
     queryKey: ["book-detail-totals", bookId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("expenses")
-        .select("amount, expense_type")
-        .eq("book_id", bookId);
-      if (error) throw error;
-      let income = 0;
-      let expense = 0;
-      for (const row of data ?? []) {
-        const amount = Number(row.amount) || 0;
-        if (row.expense_type === "credit") income += amount;
-        else expense += amount;
-      }
-      return { totalIncome: income, totalExpense: expense };
-    },
+    queryFn: async () => (await getBookSummaries([bookId]))[bookId],
     enabled: !!user && !!bookId && isOnline,
   });
 
