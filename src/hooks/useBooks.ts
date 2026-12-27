@@ -297,7 +297,8 @@ export function useBooks() {
           notes: expense.notes ?? null,
           tags: expense.tags ?? [],
           paid_by: expense.paid_by ?? userId,
-          created_by: expense.created_by ?? userId,
+          // The database rejects the whole copy if any entry is under another name.
+          created_by: userId,
         }));
         const { error: insertError } = await supabase
           .from("expenses")
