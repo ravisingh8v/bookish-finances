@@ -496,7 +496,6 @@ export default function Dashboard() {
                     value={editDescription}
                     onChange={(e) => setEditDescription(e.target.value)}
                     rows={3}
-                    className="resize-none"
                   />
                 </div>
                 <div className="space-y-3">

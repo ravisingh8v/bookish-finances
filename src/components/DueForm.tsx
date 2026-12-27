@@ -401,7 +401,6 @@ export function DueForm({ open, onOpenChange, due, onSubmit }: DueFormProps) {
             <Textarea
               id="due-notes"
               rows={3}
-              className="resize-none"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />

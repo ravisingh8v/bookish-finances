@@ -862,7 +862,6 @@ export default function BookDetail() {
                           value={notes}
                           onChange={(e) => setNotes(e.target.value)}
                           rows={3}
-                          className="resize-none"
                         />
                       </div>
                     </div>

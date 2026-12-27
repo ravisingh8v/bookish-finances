@@ -79,7 +79,6 @@ export function EditBookForm({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={3}
-          className="resize-none"
         />
       </div>
       <div className="space-y-3">

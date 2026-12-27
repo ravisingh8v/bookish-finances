@@ -476,7 +476,6 @@ export default function SplitBills() {
                       <Textarea
                         id="split-notes"
                         rows={3}
-                        className="resize-none"
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                       />
@@ -931,7 +930,6 @@ export default function SplitBills() {
               <Textarea
                 id="payment-note"
                 rows={3}
-                className="resize-none"
                 value={paymentNote}
                 onChange={(e) => setPaymentNote(e.target.value)}
               />
